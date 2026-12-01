@@ -649,6 +649,8 @@ export type IntentCandidate = {
 }
 
 export type IntentTestResult = {
+  answer?: string | null
+  engine?: string | null
   intent?: string | null
   intent_label?: string | null
   confidence: number

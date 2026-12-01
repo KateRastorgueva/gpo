@@ -138,59 +138,74 @@ export function IntentPanel() {
           ) : null}
         </CardContent>
       </Card>
+          <Card>
+              <CardHeader>
+                  <CardTitle>Проверить вопрос</CardTitle>
+              </CardHeader>
+              <CardContent className="grid gap-3">
+                  <form
+                      className="flex gap-2"
+                      onSubmit={(event) => {
+                          event.preventDefault()
+                          if (question.trim()) test.mutate(question.trim())
+                      }}
+                  >
+                      <Input
+                          value={question}
+                          onChange={(event) => setQuestion(event.target.value)}
+                          placeholder="Как получить справку о стипендии?"
+                      />
+                      <LoadingButton type="submit" loading={test.isPending}>
+                          Проверить
+                      </LoadingButton>
+                  </form>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Проверить вопрос</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-3">
-          <form
-            className="flex gap-2"
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (question.trim()) test.mutate(question.trim())
-            }}
-          >
-            <Input
-              value={question}
-              onChange={(event) => setQuestion(event.target.value)}
-              placeholder="Как получить справку о стипендии?"
-            />
-            <LoadingButton type="submit" loading={test.isPending}>
-              Проверить
-            </LoadingButton>
-          </form>
-          {test.data ? (
-            <div className="grid gap-1 text-sm">
-              {test.data.error ? (
-                <p className="text-destructive break-all">{test.data.error}</p>
-              ) : (
-                <p>
-                  Тема:{" "}
-                  <span className="font-medium">
-                    {test.data.intent_label ?? "не определена (ниже порога)"}
-                  </span>
-                </p>
-              )}
-              {test.data.candidates.map((item) => (
-                <div
-                  key={item.category}
-                  className="grid grid-cols-[1fr_auto] gap-3 rounded-md border px-3 py-1.5"
-                >
-                  <span>{item.label}</span>
-                  <span className="tabular-nums text-muted-foreground">
-                    {modeShare(item.confidence)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : null}
-          <p className="text-xs text-muted-foreground">
-            Проверка работает и при выключенном классификаторе и ничего не пишет
-            в журнал.
-          </p>
-        </CardContent>
-      </Card>
+                  {test.data ? (
+                      <div className="grid gap-2 text-sm">
+                          {test.data.error ? (
+                              <p className="text-destructive break-all">{test.data.error}</p>
+                          ) : (
+                              <>
+                                  <p>
+                                      Тема:{" "}
+                                      <span className="font-medium">
+                                          {test.data.intent_label ?? "не определена"}
+                                      </span>
+                                  </p>
+                                  <p>
+                                      Модель:{" "}
+                                      <span className="font-medium">
+                                          {test.data.engine ?? "Qwen"}
+                                      </span>
+                                  </p>
+                                  {test.data.answer ? (
+                                      <div className="rounded-md border p-3 whitespace-pre-wrap">
+                                          **Ответ модели:**
+                                          {"\n"}
+                                          {test.data.answer}
+                                      </div>
+                                  ) : null}
+                              </>
+                          )}
+                          {test.data.candidates?.map((item) => (
+                              <div
+                                  key={item.category}
+                                  className="grid grid-cols-[1fr_auto] gap-3 rounded-md border px-3 py-1.5"
+                              >
+                                  <span>{item.label}</span>
+                                  <span className="tabular-nums text-muted-foreground">
+                                      {modeShare(item.confidence)}
+                                  </span>
+                              </div>
+                          ))}
+                      </div>
+                  ) : null}
+
+                  <p className="text-xs text-muted-foreground">
+                      Проверка не записывает вопрос в журнал.
+                  </p>
+              </CardContent>
+          </Card>
     </div>
   )
 }

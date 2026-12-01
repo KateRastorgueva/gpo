@@ -11,7 +11,7 @@
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-
+from app.api.deps import CurrentUser
 from app.api.deps import SessionDep, require_permission
 from app.core.permissions import METRICS_READ, SETTINGS_MANAGE
 from app.models import (
@@ -106,34 +106,35 @@ def set_intent_engine(session: SessionDep, body: IntentEngineUpdate) -> Any:
 
 
 @router.post("/test", response_model=IntentTestPublic)
-def test_intent(body: IntentTestRequest) -> Any:
-    """Проверить вопрос, даже если классификатор выключен: в журнал не пишется."""
-    config = intent_classifier.get_config()
-    result = intent_classifier.classify(body.question, config)
-    # У kate подписи тем локальные и стабильные; у helpdesk — из самой модели.
-    use_local_labels = (result.engine or config.engine) == "kate"
+def test_intent(
+    body: IntentTestRequest,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> IntentTestPublic:
+    require_permission(current_user, SETTINGS_MANAGE)
 
-    def label_for_candidate(candidate: dict[str, Any]) -> str:
-        category = str(candidate.get("category", ""))
-        if use_local_labels:
-            return intent_classifier.label_for(category) or category
-        return str(candidate.get("label") or "") or category
+    result = intent_classifier.classify_with_qwen(body.question)
 
-    intent_label = result.label
-    if use_local_labels:
-        intent_label = intent_classifier.label_for(result.intent)
+    answer = None
+    if not result.error and result.intent:
+        try:
+            from app.services.support_service import (
+                _build_prompt,
+                _generate_with_lmstudio,
+            )
+
+            prompt = _build_prompt(body.question, [])
+            answer = _generate_with_lmstudio(prompt)
+        except Exception as exc:
+            result.error = f"Ошибка генерации: {type(exc).__name__}: {exc}"
+
     return IntentTestPublic(
         intent=result.intent,
-        intent_label=intent_label,
-        confidence=round(result.confidence, 4),
-        threshold=config.threshold,
-        candidates=[
-            IntentCandidatePublic(
-                category=str(c.get("category", "")),
-                label=label_for_candidate(c),
-                confidence=float(c.get("confidence", 0.0)),
-            )
-            for c in result.candidates
-        ],
+        intent_label=result.label,
+        confidence=result.confidence,
+        threshold=0.0,
+        candidates=[],
         error=result.error,
+        answer=answer,
+        engine="qwen",
     )

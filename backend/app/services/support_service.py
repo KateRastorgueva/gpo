@@ -1807,18 +1807,24 @@ def ensure_answer_links(answer: str, results: list[RetrievalResult]) -> str:
     return f"{answer.rstrip()}\n\nПодробнее: {' · '.join(links)}"
 
 
-def generate_answer(question: str, results: list[RetrievalResult]) -> tuple[str, bool]:
-    """Генерирует RAG-ответ и возвращает признак использования fallback."""
-
+def generate_answer(question: str, results: list) -> tuple[str, bool]:
     prompt = _build_prompt(question, results)
+
     try:
-        return _generate_with_google(prompt), False
+        return _generate_with_lmstudio(prompt), False
+    except Exception as qwen_error:
+        logger.exception("Qwen generation failed: %s", qwen_error)
+
+    try:
+        return _generate_with_google(prompt), True
     except Exception:
-        # Локальная генерация: сначала LM Studio (если настроен), затем Ollama.
-        try:
-            return _generate_with_lmstudio(prompt), True
-        except Exception:
-            return _generate_with_ollama(prompt), True
+        logger.exception("Google generation failed")
+
+    try:
+        return _generate_with_ollama(prompt), True
+    except Exception:
+        logger.exception("Ollama generation failed")
+        raise
 
 
 def _create_queue_item(session: Session, request_id: uuid.UUID, reason: str) -> None:

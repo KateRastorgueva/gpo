@@ -1140,6 +1140,8 @@ class IntentCandidatePublic(SQLModel):
 
 class IntentTestPublic(SQLModel):
     # None, когда уверенность ниже порога: так тема и не запишется в журнал.
+    answer: str | None = None
+    engine: str | None = None
     intent: str | None = None
     intent_label: str | None = None
     confidence: float = 0.0
