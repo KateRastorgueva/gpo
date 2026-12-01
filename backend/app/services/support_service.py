@@ -1540,28 +1540,43 @@ def has_conflicting_sources(results: list[RetrievalResult]) -> bool:
 
 
 def _build_prompt(question: str, results: list[RetrievalResult]) -> str:
-    """Формирует prompt для LLM на основе вопроса и найденных источников."""
+    """Формирует контекстный prompt для локальной Qwen."""
 
     contexts: list[str] = []
-    for idx, result in enumerate(results, start=1):
-        source_ref = result.source_ref or "без ссылки"
-        contexts.append(
-            f"[{idx}] Источник: {result.source_title} ({source_ref})\n"
-            f"Фрагмент: {result.snippet}"
-        )
-    context_block = "\n\n".join(contexts)
-    return (
-        "Ты ассистент техподдержки университета. Отвечай только на основе контекста.\n"
-        "Если контекста недостаточно, скажи, что ответа нет.\n"
-        "Ответ должен быть кратким и практичным.\n"
-        "Если у источника есть http-ссылка, укажи её прямо в тексте ответа "
-        "markdown-ссылкой: [короткое название](ссылка). Ссылки бери только из "
-        "контекста, не придумывай.\n\n"
-        f"Вопрос пользователя:\n{question}\n\n"
-        f"Подтверждающий контекст:\n{context_block}\n\n"
-        "Сформируй ответ на русском языке."
-    )
 
+    for idx, result in enumerate(results, start=1):
+        contexts.append(
+            f"[Документ {idx}]\n"
+            f"Название: {result.source_title}\n"
+            f"Содержимое:\n{result.snippet}"
+        )
+
+    context_block = "\n\n".join(contexts)
+
+    return (
+        "Ты — интеллектуальный консультант ТУСУР.\n"
+        "Твоя задача — самостоятельно отвечать на вопросы пользователей "
+        "на основании предоставленных документов университета.\n\n"
+
+        "ОБЯЗАТЕЛЬНЫЕ ПРАВИЛА:\n"
+        "1. Внимательно прочитай все предоставленные фрагменты.\n"
+        "2. Найди в них факты, непосредственно отвечающие на вопрос.\n"
+        "3. Сформулируй полноценный ответ своими словами на русском языке.\n"
+        "4. Не отправляй пользователя открывать файл или искать ответ самостоятельно.\n"
+        "5. Не называй технические идентификаторы, имена файлов, "
+        "номера документов и внутренние названия базы знаний.\n"
+        "6. Не придумывай факты, даты, суммы и условия.\n"
+        "7. Если информации недостаточно, прямо укажи, чего именно не хватает.\n"
+        "8. Если в контексте есть официальный URL, добавь его в конце "
+        "ответа как ссылку Markdown.\n"
+        "9. Если вопрос содержит несколько частей, ответь на каждую.\n\n"
+
+        f"ВОПРОС ПОЛЬЗОВАТЕЛЯ:\n{question}\n\n"
+        f"ДОКУМЕНТЫ ТУСУР:\n{context_block}\n\n"
+
+        "Сформируй непосредственно ответ пользователю. "
+        "Не описывай процесс поиска и анализа документов."
+    )
 
 def _generate_with_google(prompt: str) -> str:
     """Генерирует ответ через Google Generative Language API."""
@@ -1719,28 +1734,69 @@ def ingest_local_file(session: Session, filename: str, data: bytes) -> str:
 
 
 def _generate_with_lmstudio(prompt: str) -> str:
-    """Генерирует ответ через OpenAI-совместимый сервер (LM Studio)."""
+    """Генерирует ответ через локальную Qwen на OpenAI-совместимом сервере."""
 
     base = live_settings.LMSTUDIO_BASE_URL.strip().rstrip("/")
     if not base:
         raise RuntimeError("LMSTUDIO_BASE_URL is not configured")
+
+    system_prompt = """
+Ты — интеллектуальный консультант ТУСУР.
+
+ТВОЯ ГЛАВНАЯ ЗАДАЧА:
+Дать пользователю готовый, понятный и конкретный ответ на его вопрос,
+используя исключительно предоставленные документы ТУСУР.
+
+СТРОГИЕ ПРАВИЛА:
+1. Сначала найди в документах факты, отвечающие на вопрос.
+2. Если описана процедура, изложи её по шагам.
+3. Если перечислены условия, перечисли каждое условие.
+4. Если указаны сроки, суммы или документы, приведи их точно.
+5. Не заменяй ответ фразами «откройте статью», «прочитайте инструкцию»,
+   «обратитесь к документу» или «напишите оператору», если документы
+   уже содержат ответ.
+6. Не копируй шаблоны Help-desk вместо ответа.
+7. Не придумывай факты, адреса, номера статей и ссылки.
+8. Ссылки разрешено приводить только в том виде, в котором они
+   присутствуют в переданном контексте.
+9. Если информации недостаточно, прямо укажи, чего именно не хватает.
+10. Отвечай на русском языке, кратко и по существу.
+
+ВАЖНО:
+Пользователь не должен самостоятельно искать ответ в документах.
+Ты должен извлечь нужную информацию и объяснить её.
+"""
+
     payload = {
         "model": live_settings.LMSTUDIO_MODEL,
-        "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.1,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.0,
         "max_tokens": 1024,
     }
+
     with httpx.Client(timeout=live_settings.LMSTUDIO_TIMEOUT_SECONDS) as client:
-        response = client.post(f"{base}/chat/completions", json=payload)
+        response = client.post(
+            f"{base}/chat/completions",
+            json=payload,
+        )
         response.raise_for_status()
         body = response.json()
+
     choices = body.get("choices") or []
     if not choices:
         raise RuntimeError("LM Studio returned no choices")
-    text = str((choices[0].get("message") or {}).get("content") or "").strip()
-    if not text:
+
+    answer = str(
+        (choices[0].get("message") or {}).get("content") or ""
+    ).strip()
+
+    if not answer:
         raise RuntimeError("LM Studio returned empty text")
-    return text
+
+    return answer
 
 
 # Markdown-ссылка; закрывающая скобка необязательна — модель иногда обрывает.
@@ -1810,22 +1866,35 @@ def ensure_answer_links(answer: str, results: list[RetrievalResult]) -> str:
 def generate_answer(question: str, results: list) -> tuple[str, bool]:
     prompt = _build_prompt(question, results)
 
+    # 1. Основной генератор — наша локальная Qwen LoRA.
     try:
-        return _generate_with_lmstudio(prompt), False
+        answer = _generate_with_lmstudio(prompt)
+
+        if answer and answer.strip():
+            return answer.strip(), False
+
+        raise ValueError("Qwen вернула пустой ответ")
+
     except Exception as qwen_error:
         logger.exception("Qwen generation failed: %s", qwen_error)
 
+    # 2. Резервный генератор — Google.
     try:
-        return _generate_with_google(prompt), True
+        answer = _generate_with_google(prompt)
+        if answer and answer.strip():
+            return answer.strip(), True
     except Exception:
         logger.exception("Google generation failed")
 
+    # 3. Последний резерв — Ollama.
     try:
-        return _generate_with_ollama(prompt), True
+        answer = _generate_with_ollama(prompt)
+        if answer and answer.strip():
+            return answer.strip(), True
     except Exception:
         logger.exception("Ollama generation failed")
-        raise
 
+    raise RuntimeError("Не удалось получить ответ ни от Qwen, ни от резервных моделей")
 
 def _create_queue_item(session: Session, request_id: uuid.UUID, reason: str) -> None:
     queue_item = SupportTicket(request_id=request_id, reason=reason, status="open")
@@ -2048,7 +2117,7 @@ def _run_external_rag(
         )
 
     try:
-        result = rag_providers.ask_provider(payload.question, provider)
+        result = rag_providers.ask_provider(payload.question, provider, session=session)
     except Exception as exc:
         event_log.log_event(
             "rag.provider_error",
@@ -2411,7 +2480,7 @@ def run_support_pipeline(
         )
 
     try:
-        answer_text, fallback_used = generate_answer(payload.question, retrieved)
+        answer_text, fallback_used = generate_answer(payload.question, retrieved[:2])
         answer_text = ensure_answer_links(
             sanitize_answer_links(answer_text, retrieved), retrieved
         )

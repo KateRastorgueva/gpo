@@ -28,14 +28,20 @@ from app.models import AppSetting, EngineDocument, get_datetime_utc
 from app.services import app_config
 from app.services.app_config import live_settings
 
-EXTERNAL_PROVIDERS = {"gemini_file_search", "anythingllm"}
+EXTERNAL_PROVIDERS = {
+    "gemini_file_search",
+    "anythingllm",
+    "qwen_lora_rag",
+}
+
 PROVIDER_LABELS = {
     "gemini_file_search": "Облако — Gemini File Search",
     "anythingllm": "Локально — AnythingLLM",
+    "qwen_lora_rag": "Локально — Qwen LoRA + TUSUR RAG",
     "legacy": "Встроенный поиск + генерация ответа (LLM)",
-    "search_only": "Только поиск, без генерации (лёгкий)",
+    "search_only": "Только поиск, без генерации",
 }
-# Не ходят во внешний сервис: встроенный поиск по базе знаний в Postgres.
+
 BUILTIN_PROVIDERS = {"legacy", "search_only"}
 PROVIDER_SETTING_KEY = "rag_provider"
 
@@ -108,6 +114,8 @@ def is_provider_configured(provider: str) -> bool:
         )
     if provider == "anythingllm":
         return bool(live_settings.ANYTHINGLLM_API_KEY)
+    if provider == "qwen_lora_rag":
+        return bool(live_settings.LMSTUDIO_BASE_URL)
     return provider in BUILTIN_PROVIDERS
 
 
@@ -115,14 +123,23 @@ def is_external_provider_enabled(provider: str | None = None) -> bool:
     return (provider or live_settings.RAG_PROVIDER) in EXTERNAL_PROVIDERS
 
 
-def ask_provider(question: str, provider: str | None = None) -> ProviderAnswer:
-    """Отправляет вопрос во внешний движок (по умолчанию — ``RAG_PROVIDER``)."""
-
+def ask_provider(
+    question: str,
+    provider: str | None = None,
+    session: Session | None = None,
+) -> ProviderAnswer:
     provider = provider or live_settings.RAG_PROVIDER
+
+    if provider == "qwen_lora_rag":
+        if session is None:
+            raise RuntimeError("Qwen RAG requires database session")
+        return ask_qwen_lora_rag(question, session)
+
     if provider == "gemini_file_search":
         return ask_gemini_file_search(question)
     if provider == "anythingllm":
         return ask_anythingllm(question)
+
     raise RuntimeError(f"Unknown external RAG_PROVIDER: {provider}")
 
 
@@ -215,6 +232,42 @@ def verify_answer_sources(result: ProviderAnswer) -> ProviderAnswer:
     result.answer = answer
     return result
 
+def ask_qwen_lora_rag(question: str, session: Session) -> ProviderAnswer:
+    from app.services import support_service
+
+    results = support_service.retrieve_relevant_chunks(
+        session=session,
+        question=question,
+    )
+
+    prompt = support_service._build_prompt(question, results[:5])
+    answer = support_service._generate_with_lmstudio(prompt)
+
+    sources = [
+        ProviderSource(
+            title=item.source_title,
+            snippet=item.snippet[:400],
+            text=item.snippet,
+            ref=item.source_ref,
+            score=item.score,
+        )
+        for item in results[:5]
+    ]
+
+    grounded = bool(sources) and not _is_no_answer(answer)
+
+    return verify_answer_sources(
+        ProviderAnswer(
+            provider="qwen_lora_rag",
+            answer=answer.strip(),
+            grounded=grounded,
+            confidence=max(
+                (source.score or 0.0 for source in sources),
+                default=0.0,
+            ) if grounded else 0.0,
+            sources=sources,
+        )
+    )
 
 def ask_gemini_file_search(question: str) -> ProviderAnswer:
     api_key = live_settings.gemini_api_key

@@ -6,6 +6,7 @@ from pydantic import EmailStr
 from sqlalchemy import JSON, CheckConstraint, DateTime, Index, UniqueConstraint, text
 from sqlmodel import Field, Relationship, SQLModel
 
+fallback: bool = False
 
 def get_datetime_utc() -> datetime:
     return datetime.now(timezone.utc)

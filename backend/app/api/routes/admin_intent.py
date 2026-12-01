@@ -113,28 +113,48 @@ def test_intent(
 ) -> IntentTestPublic:
     require_permission(current_user, SETTINGS_MANAGE)
 
-    result = intent_classifier.classify_with_qwen(body.question)
+    # Классификация темы — отдельно от генерации ответа.
+    try:
+        result = intent_classifier.classify_with_qwen(body.question)
+    except Exception as exc:
+        result = None
+        classifier_error = f"{type(exc).__name__}: {exc}"
+    else:
+        classifier_error = result.error
 
     answer = None
-    if not result.error and result.intent:
-        try:
-            from app.services.support_service import (
-                _build_prompt,
-                _generate_with_lmstudio,
-            )
+    fallback = False
+    error = None
 
-            prompt = _build_prompt(body.question, [])
-            answer = _generate_with_lmstudio(prompt)
-        except Exception as exc:
-            result.error = f"Ошибка генерации: {type(exc).__name__}: {exc}"
+    try:
+        from app.services.support_service import (
+            retrieve_relevant_chunks,
+            generate_answer,
+        )
+
+        # Ищем реальные документы в базе знаний ТУСУР.
+        documents = retrieve_relevant_chunks(
+            session=session,
+            question=body.question,
+        )
+
+        # Передаём найденные документы нашей Qwen-модели.
+        answer, fallback = generate_answer(
+            body.question,
+            documents[:5],
+        )
+
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
 
     return IntentTestPublic(
-        intent=result.intent,
-        intent_label=result.label,
-        confidence=result.confidence,
+        intent=result.intent if result else None,
+        intent_label=result.label if result else None,
+        confidence=result.confidence if result else 0.0,
         threshold=0.0,
         candidates=[],
-        error=result.error,
+        error=error,
         answer=answer,
-        engine="qwen",
-    )
+        engine="qwen-lora-rag" if not fallback else "fallback",
+        fallback=fallback,
+)
